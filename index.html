@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dim night clock</title>
+<meta name="claude:search" content="A full-screen phone clock on a pure black background with soft, dim numerals instead of bright white. A thin line around the screen edge fills once a minute to show seconds. Tap to set brightness, colour, digits or hands, 12 or 24 hour time and full screen. Also called a night clock, bedside clock, always-on display or lock screen clock.">
+<meta name="theme-color" content="#000000">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@200;300;400&display=swap">
+<style>
+:root{color-scheme:dark;--c:#a39f97;--dim:.7}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:#000;color:var(--c);font:300 16px/1.4 Outfit,"Helvetica Neue",system-ui,sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+#stage{position:fixed;inset:0;opacity:var(--dim);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3vh}
+#edge{position:absolute;inset:0;width:100%;height:100%;fill:none;stroke:var(--c);stroke-width:2}
+#edge .track{opacity:.2}
+#edge .run{stroke-linecap:round;opacity:.8}
+#time{display:flex;flex-direction:column;align-items:center;font-size:min(60vw,36vh);line-height:.9;font-weight:200}
+#time div{display:flex}
+#time span{width:.6em;text-align:center}
+#m{opacity:.62}
+#date{font-size:clamp(18px,5vmin,30px)}
+#hands{width:min(80vw,62vh);stroke:var(--c);stroke-linecap:round;fill:none}
+[hidden]{display:none!important}
+@media(orientation:landscape){
+ #time{flex-direction:row;gap:.16em;font-size:min(32vw,66vh)}
+ #hands{width:min(70vw,70vh)}
+}
+#panel{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);width:min(400px,calc(100% - 48px));background:#0e0d0c;border:1px solid #2a2825;border-radius:24px;padding:12px 16px;color:#a39f97;max-height:calc(100% - 40px);overflow-y:auto;visibility:hidden;opacity:0;transition:opacity .25s,visibility .25s}
+.open #panel{visibility:visible;opacity:1}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:52px}
+.row>div{display:flex;gap:4px}
+button{font:inherit;min-width:44px;min-height:44px;padding:0 14px;border:0;border-radius:14px;background:none;color:inherit;cursor:pointer}
+button[aria-pressed=true]{background:#2a2825;color:#c4bfb5}
+#colors button{padding:0;display:grid;place-items:center}
+#colors i{width:20px;height:20px;border-radius:50%;background:var(--s)}
+#full{width:100%;background:#1d1b19;margin-top:4px}
+input{flex:1;max-width:220px;height:44px;margin:0;accent-color:#8f8b84;cursor:pointer}
+:focus-visible{outline:2px solid #8f8b84;outline-offset:2px}
+#hint{position:fixed;inset:auto 0 32px;text-align:center;color:#8a867f;transition:opacity 1s}
+.quiet #hint,.open #hint{opacity:0}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<main id="stage">
+ <svg id="edge" aria-hidden="true"><path class="track"/><path class="run" pathLength="60"/></svg>
+ <div id="time" role="img"><div id="h"></div><div id="m"></div></div>
+ <svg id="hands" viewBox="-100 -100 200 200" role="img" hidden>
+  <g id="ticks"></g>
+  <line id="hh" y2="-50" stroke-width="5"/><line id="mh" y2="-78" stroke-width="3" opacity=".7"/>
+ </svg>
+ <div id="date"></div>
+</main>
+<div id="hint">Tap for settings</div>
+<section id="panel" aria-label="Clock settings">
+ <div class="row"><label for="dim">Brightness</label><input id="dim" type="range" min="25" max="100"></div>
+ <div class="row"><span>Colour</span><div id="colors"></div></div>
+ <div class="row"><span>Face</span><div><button data-k="face" data-v="digits">Digits</button><button data-k="face" data-v="hands">Hands</button></div></div>
+ <div class="row"><span>Hours</span><div><button data-k="hours" data-v="12">12</button><button data-k="hours" data-v="24">24</button></div></div>
+ <button id="full">Full screen</button>
+</section>
+<script>
+{
+const $=i=>document.getElementById(i), root=document.body;
+const colors={Grey:'#a39f97',Amber:'#a8783f',Red:'#a5443a',Blue:'#6f87a0'};
+const h12=new Intl.DateTimeFormat(undefined,{hour:'numeric'}).resolvedOptions().hour12;
+let set={dim:70,color:'Grey',face:'digits',hours:h12?'12':'24'};
+try{set={...set,...JSON.parse(localStorage.getItem('clock')||'{}')}}catch{}
+
+$('colors').innerHTML=Object.entries(colors).map(([n,c])=>`<button data-k="color" data-v="${n}" aria-label="${n}"><i style="--s:${c}"></i></button>`).join('');
+$('ticks').innerHTML=Array.from({length:12},(_,i)=>`<line y1="-96" y2="${i%3?-91:-84}" stroke-width="2" opacity="${i%3?.45:.9}" transform="rotate(${i*30})"/>`).join('');
+
+const cells=s=>[...s].map(d=>`<span>${d}</span>`).join('');
+let last='';
+function tick(){
+ const d=new Date(),H=d.getHours(),M=d.getMinutes(),S=d.getSeconds();
+ const run=document.querySelector('.run');
+ run.style.strokeDasharray=`${S} 60`;run.style.visibility=S?'visible':'hidden';
+ const key=d.toDateString()+H+':'+M+set.hours;
+ if(key!==last){
+  last=key;
+  const t12=set.hours==='12',mm=String(M).padStart(2,'0'),hh=t12?String(H%12||12):String(H).padStart(2,'0');
+  $('h').innerHTML=cells(hh);$('m').innerHTML=cells(mm);
+  const say=`${hh}:${mm}${t12?(H<12?' AM':' PM'):''}`;
+  $('time').setAttribute('aria-label',say);$('hands').setAttribute('aria-label',say);
+  $('hh').setAttribute('transform',`rotate(${(H%12)*30+M/2})`);
+  $('mh').setAttribute('transform',`rotate(${M*6})`);
+  $('date').textContent=d.toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long'})+(t12?(H<12?' · AM':' · PM'):'');
+  // drift a few pixels each minute so nothing burns into an OLED screen
+  $('stage').style.transform=`translate(${Math.round(6*Math.sin(M*1.7))}px,${Math.round(6*Math.cos(M*2.3))}px)`;
+ }
+}
+function loop(){tick();setTimeout(loop,1000-Date.now()%1000+5)}
+
+function edge(){
+ const w=innerWidth,h=innerHeight,p=12,r=Math.min(44,w/6,h/6),a=`A${r} ${r} 0 0 1 `;
+ const path=`M${w/2} ${p}H${w-p-r}${a}${w-p} ${p+r}V${h-p-r}${a}${w-p-r} ${h-p}H${p+r}${a}${p} ${h-p-r}V${p+r}${a}${p+r} ${p}Z`;
+ document.querySelectorAll('#edge path').forEach(e=>e.setAttribute('d',path));
+}
+function apply(){
+ document.documentElement.style.setProperty('--c',colors[set.color]||colors.Grey);
+ document.documentElement.style.setProperty('--dim',set.dim/100);
+ $('dim').value=set.dim;
+ $('time').toggleAttribute('hidden',set.face!=='digits');$('hands').toggleAttribute('hidden',set.face!=='hands');
+ document.querySelectorAll('[data-k]').forEach(b=>b.setAttribute('aria-pressed',set[b.dataset.k]===b.dataset.v));
+ try{localStorage.setItem('clock',JSON.stringify(set))}catch{}
+ tick();
+}
+
+let timer,lock;
+async function awake(){
+ if(lock&&!lock.released||document.visibilityState!=='visible')return;
+ try{lock=await navigator.wakeLock.request('screen')}catch{}
+}
+function open(){root.classList.add('open','quiet');clearTimeout(timer);timer=setTimeout(()=>root.classList.remove('open'),6000)}
+addEventListener('click',e=>{
+ awake();
+ if(root.classList.contains('open')&&!e.target.closest('#panel')){root.classList.remove('open');return}
+ open();
+});
+addEventListener('keydown',e=>e.key==='Escape'?root.classList.remove('open'):open());
+$('dim').addEventListener('input',e=>{set.dim=+e.target.value;apply();open()});
+document.querySelectorAll('[data-k]').forEach(b=>b.addEventListener('click',()=>{set[b.dataset.k]=b.dataset.v;apply()}));
+const el=document.documentElement;
+if(!el.requestFullscreen)$('full').hidden=true;
+$('full').addEventListener('click',async()=>{try{document.fullscreenElement?await document.exitFullscreen():await el.requestFullscreen()}catch{$('full').textContent='Full screen is not available here'}});
+document.addEventListener('fullscreenchange',()=>{$('full').textContent=document.fullscreenElement?'Leave full screen':'Full screen'});
+document.addEventListener('visibilitychange',()=>{awake();tick()});
+addEventListener('resize',edge);
+setTimeout(()=>root.classList.add('quiet'),5000);
+edge();apply();loop();awake();
+}
+</script>
+</body>
+</html>
