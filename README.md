@@ -1,1 +1,1 @@
-# dark-clock-screen-lock-theme
+# dim-clock
